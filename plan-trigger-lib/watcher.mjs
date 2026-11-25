@@ -1,11 +1,12 @@
 // Watches <project>/plan with fs.watch plus a periodic polling fallback.
 // A file is ready when it is a regular non-empty file and its signature has not
 // changed for the quiet window.
-import { readdirSync, statSync, watch } from "node:fs";
+import { readdirSync, readFileSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
 
 const IGNORED_NAMES = new Set([".gitkeep", ".DS_Store"]);
 const IGNORED_SUFFIXES = [".tmp", ".temp", ".part", ".crdownload", ".swp", ".swo", "~"];
+const UNCHECKED_ITEM = /^[ \t]*[-*+][ \t]+\[ \]/gm;
 
 export function isPlanCandidate(name) {
   if (typeof name !== "string" || name.length === 0) return false;
@@ -14,6 +15,17 @@ export function isPlanCandidate(name) {
   if (name.includes("/") || name.includes("\\")) return false;
   if (IGNORED_SUFFIXES.some((suffix) => name.endsWith(suffix))) return false;
   return true;
+}
+
+// Number of unchecked markdown task items ("- [ ]", "* [ ]", "+ [ ]").
+// Unreadable files count as nothing so a transient read error cannot spam alerts.
+export function countUncheckedItems(file) {
+  try {
+    const matches = readFileSync(file, "utf8").match(UNCHECKED_ITEM);
+    return matches ? matches.length : 0;
+  } catch {
+    return 0;
+  }
 }
 
 function signatureOf(file) {
@@ -44,6 +56,9 @@ export function createPlanWatcher({
   pollMs = 30_000,
   baselineGraceMs = 10 * 60_000,
   reInjectionCooldownMs = 60_000,
+  staleAfterMs = 6 * 3_600_000,
+  staleReinjectIntervalMs = 12 * 3_600_000,
+  staleReinject = true,
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
   setIntervalFn = setInterval,
@@ -55,6 +70,8 @@ export function createPlanWatcher({
   const candidates = new Map();
   // Last accepted dispatch time per path; used only for the re-injection debounce window.
   const lastDispatched = new Map();
+  // In-memory throttle for the stale warning; the durable interval lives in state.
+  const staleAnnouncedAt = new Map();
 
   function listFiles() {
     let entries;
@@ -142,6 +159,43 @@ export function createPlanWatcher({
     schedule(path, info);
   }
 
+  // A processed plan whose content stops changing but still has unchecked items
+  // would stay invisible forever: no signature change, and the startup baseline
+  // absorbs it after a restart. Re-inject on a bounded interval, and at least
+  // log a warning so the remaining work stays observable.
+  function considerStale(file) {
+    if (!staleReinject) return;
+    const now = Date.now();
+    if (now - file.mtimeMs < staleAfterMs) return;
+    const lastStale = state.lastStaleAt(file.path);
+    if (lastStale !== undefined && now - lastStale < staleReinjectIntervalMs) return;
+    const unchecked = countUncheckedItems(file.path);
+    if (unchecked === 0) return;
+    const announcedAt = staleAnnouncedAt.get(file.path);
+    if (announcedAt === undefined || now - announcedAt >= staleReinjectIntervalMs) {
+      staleAnnouncedAt.set(file.path, now);
+      // [log-review] 预期内：plan 长期未变但仍含未完成项（正常等待外部依赖）；降级原因：不是故障，
+      // 重注入即可恢复可见性，故用 warning 而非 error；触发条件：mtime 超 staleAfterMs 且有未勾选项；
+      // 影响范围：同一 plan 每个 staleReinjectIntervalMs 最多一条告警与一次重注入。
+      logger?.warn("stale plan with unchecked items", {
+        path: file.path,
+        mtime: new Date(file.mtimeMs).toISOString(),
+        unchecked,
+      });
+    }
+    const lastAt = lastDispatched.get(file.path);
+    if (lastAt !== undefined && now - lastAt < reInjectionCooldownMs) return;
+    try {
+      const result = onReady(file.path, file.signature, { stale: true, unchecked, mtimeMs: file.mtimeMs });
+      if (result && typeof result.catch === "function") {
+        result.catch((error) => logger?.error("plan ready handler failed", { path: file.path, error: String(error) }));
+      }
+      if (result !== false) lastDispatched.set(file.path, now);
+    } catch (error) {
+      logger?.error("plan ready handler threw", { path: file.path, error: String(error) });
+    }
+  }
+
   function scanNow() {
     ensureWatch();
     const files = listFiles();
@@ -150,9 +204,15 @@ export function createPlanWatcher({
     for (const path of [...lastDispatched.keys()]) {
       if (!existing.has(path)) lastDispatched.delete(path);
     }
+    for (const path of [...staleAnnouncedAt.keys()]) {
+      if (!existing.has(path)) staleAnnouncedAt.delete(path);
+    }
     for (const file of files) {
       if (file.size === 0) continue;
-      if (state.has(file.path, file.signature)) continue;
+      if (state.has(file.path, file.signature)) {
+        considerStale(file);
+        continue;
+      }
       if (candidates.has(file.path)) continue;
       schedule(file.path, file);
     }

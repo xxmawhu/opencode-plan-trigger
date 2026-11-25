@@ -126,10 +126,11 @@ export function createInjector({
     }
   }
 
-  function enqueue(path, text, signature) {
+  function enqueue(path, text, signature, meta) {
     if (stopped || known.has(path)) return false;
     known.add(path);
-    queue.push({ path, text, signature, attempts: 0, createdAt: now() });
+    const stale = meta?.stale === true;
+    queue.push({ path, text, signature, stale, attempts: 0, createdAt: now() });
     logger?.info("queued plan injection", { path, queue: queue.length });
     void flush();
     return true;

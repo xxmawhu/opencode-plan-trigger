@@ -18,6 +18,13 @@ export function buildPlanPrompt(planPath, planDir = "plan") {
   return PROMPT_TEMPLATE.replace("{plan-path}", toDisplayPlanPath(planPath, planDir));
 }
 
+// Appended when a stale plan is re-injected: states why the prompt repeats and
+// what is still open, so the receiving session can continue instead of restarting.
+export function buildStalePlanPrompt(planPath, planDir = "plan", { unchecked = 0, mtimeMs } = {}) {
+  const since = new Date(typeof mtimeMs === "number" ? mtimeMs : Date.now()).toISOString();
+  return `${buildPlanPrompt(planPath, planDir)}（该 plan 自 ${since} 起未再变化，仍有 ${unchecked} 项未勾选任务，请继续处理剩余项）`;
+}
+
 export function createPlanTrigger({
   planDir,
   stateDir,
@@ -28,6 +35,9 @@ export function createPlanTrigger({
   pollMs,
   baselineGraceMs,
   reInjectionCooldownMs,
+  staleAfterMs,
+  staleReinjectIntervalMs,
+  staleReinject,
   maxAgeMs,
   now,
   setTimeoutFn,
@@ -52,7 +62,10 @@ export function createPlanTrigger({
   const injector = createInjector({
     resolveSession: () => sessions.resolve(),
     sendPrompt,
-    onSuccess: (item) => state.mark(item.path, item.signature),
+    onSuccess: (item) => {
+      state.mark(item.path, item.signature);
+      if (item.stale) state.markStale(item.path, Date.now());
+    },
     logger: log,
     maxAgeMs,
     now,
@@ -68,12 +81,19 @@ export function createPlanTrigger({
     pollMs,
     baselineGraceMs,
     reInjectionCooldownMs,
+    staleAfterMs,
+    staleReinjectIntervalMs,
+    staleReinject,
     setTimeoutFn,
     clearTimeoutFn,
     setIntervalFn,
     clearIntervalFn,
-    onReady: (path, signature) => {
-      return injector.enqueue(path, buildPlanPrompt(path, planDir), signature);
+    onReady: (path, signature, meta) => {
+      const text =
+        meta?.stale === true
+          ? buildStalePlanPrompt(path, planDir, { unchecked: meta.unchecked, mtimeMs: meta.mtimeMs })
+          : buildPlanPrompt(path, planDir);
+      return injector.enqueue(path, text, signature, { stale: meta?.stale === true });
     },
   });
 
