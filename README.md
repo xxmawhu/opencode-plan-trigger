@@ -38,7 +38,7 @@ OpenCode 插件。监控项目根目录下的 `plan/`，新写入完成的 plan 
 
 ## 使用
 
-在项目根目录创建 `plan/` 目录，写入任意 `.md` 文件即可。文件保存后约 1 秒触发注入；同一路径的 plan 在本次运行内只注入一次，之后编辑（勾选任务、追加跟踪记录）不会再次注入。
+在项目根目录创建 `plan/` 目录，写入任意 `.md` 文件即可。文件保存后约 1 秒触发注入；同一路径的 plan 只注入一次，之后编辑（勾选任务、追加跟踪记录）不会再次注入。
 
 ```bash
 your-project/
@@ -50,17 +50,35 @@ your-project/
 
 - 空文件不触发，等待写入内容后再注入。
 - 隐藏文件、`.gitkeep`、`.tmp` / `.part` / `.swp` 等临时文件忽略。
-- 插件启动时，修改时间早于 10 分钟的 plan 文件记为基线不注入；10 分钟内新写入的文件仍会正常注入。已记录的路径即使之后内容变化或短暂消失，也不会在本次运行内再次注入。
+- 插件启动时，修改时间早于 10 分钟的 plan 文件记为基线不注入；10 分钟内新写入的文件仍会正常注入。已记录的路径即使之后内容变化或短暂消失，也不会再次注入。
 - 删除同路径后重建不会重新注入（避免编辑器原子保存被误判为新 plan）；需要再次触发时换一个文件名。
 - 插件按最近的 `.git` 或 `plan/` 目录确定项目根；会话目录切换到子目录时仍监控项目根 `plan/`，不会为子目录另建 watcher。
-- 项目根下没有 `plan/` 时最多轮询 30 分钟，超时停止并记录一条日志；创建目录后需重启会话才会重新监控。
+- 项目根下没有 `plan/` 时最多轮询 30 分钟，超时停止并记录一条日志；停止后不再重建 watcher，创建目录后需重启会话才会重新监控。
 - 目录变化偶尔漏检时会在 30 秒内自动复查补上。
 - 当前没有可用会话时，注入任务会排队等待，最长保留 30 分钟。
+- `~/.local/state/opencode-plan-trigger/` 写入去重记录。
 
 ## 日志
 
 - 运行日志：`~/.local/state/opencode-plan-trigger/plan-trigger.log`
 - 安装日志：`log/install.YYYYMMDD.log`
+
+多个 OpenCode 进程（不同宿主、不同节点）共用同一 `~/.local/state/opencode-plan-trigger/` 时，同一 plan 路径只注入一次：派发前写入状态目录的 claim 记录在进程间互斥，成功送达后转为永久记录。
+
+启动日志每条都带两个摘要：
+
+```json
+{"message":"plan-trigger loaded","extra":{"digest":"<已加载>","diskDigest":"<磁盘当前>"}}
+```
+
+两者一致表示进程运行的就是磁盘上的版本；不一致说明安装件已升级但进程未重启：
+
+```bash
+rg 'plan-trigger' ~/.local/state/opencode-plan-trigger/plan-trigger.log | tail -3
+rg 'installed lib digest' log/install.*.log | tail -1
+```
+
+出现 `plan-trigger running copy differs from disk` 时重启会话即可应用新版本。
 
 ## 卸载
 
@@ -80,11 +98,17 @@ rm -rf ~/.config/opencode/plugin/plan-trigger.ts \
 
 **编辑 plan 后不再注入**
 
-设计行为：同一路径在本次运行内只注入一次。需要再次触发时，换一个文件名。删除同路径重建也不会重注。
+设计行为：同一路径只注入一次。需要再次触发时，换一个文件名。删除同路径重建也不会重注。
 
 **升级后如何生效**
 
-插件更新后重启 OpenCode/会话即可生效。旧状态文件可保留，新版本按路径去重，无需手工清理；若希望某个已记录路径重新注入，删除对应的 `~/.local/state/opencode-plan-trigger/state-*.json` 后重启。
+插件更新后重启 OpenCode/会话即可生效。旧状态文件与 claim 记录可保留，新版本按路径去重，无需手工清理；若希望某个已记录路径重新注入，删除对应的 `~/.local/state/opencode-plan-trigger/state-*.json` 与 `claims/` 下对应记录后重启。
+
+判断进程是否仍运行旧版本：运行日志里 `plan-trigger loaded` 的 `digest` 与 `diskDigest` 不一致、或出现 `plan-trigger running copy differs from disk` 即为未重启。
+
+**同一 plan 被两个 OpenCode 进程同时监控**
+
+两个进程共用同一状态目录时仍只注入一次：派发前的 claim 记录跨进程互斥，送达后的记录在进程间共享。若两者使用不同的状态目录（例如不同用户账号），则各自独立去重。
 
 **注入了但会话没有开始执行**
 

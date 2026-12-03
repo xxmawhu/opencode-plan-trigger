@@ -52,6 +52,7 @@ export function createPlanWatcher({
   clearTimeoutFn = clearTimeout,
   setIntervalFn = setInterval,
   clearIntervalFn = clearInterval,
+  watchFn = watch,
 } = {}) {
   let watcher;
   let pollTimer;
@@ -60,6 +61,7 @@ export function createPlanWatcher({
   let missingSince;
   let missingLoggedAt = 0;
   let pollStopped = false;
+  let watchAttempts = 0;
   const candidates = new Map();
   // Paths already handed to the injector in this process.
   const dispatched = new Set();
@@ -206,8 +208,14 @@ export function createPlanWatcher({
 
   function ensureWatch() {
     if (watcher) return;
+    // After the give-up point polling has stopped for good: re-attaching a
+    // watcher would resurrect a zombie loop for a directory the project never
+    // created (issue a8eff400 point 3). scanNow() still scans an existing
+    // directory, so an explicit host-triggered scan keeps working.
+    if (pollStopped) return;
+    watchAttempts += 1;
     try {
-      watcher = watch(planDir, { persistent: false }, (_eventType, filename) => {
+      watcher = watchFn(planDir, { persistent: false }, (_eventType, filename) => {
         if (typeof filename === "string" && filename.length > 0) {
           consider(filename);
         } else {
@@ -247,6 +255,16 @@ export function createPlanWatcher({
   return {
     get planDir() {
       return planDir;
+    },
+
+    // Diagnostics: number of fs.watch attach attempts, so a regression test can
+    // prove the watcher is not resurrected after the polling give-up point.
+    get watchAttempts() {
+      return watchAttempts;
+    },
+
+    get polling() {
+      return !pollStopped;
     },
 
     async start() {

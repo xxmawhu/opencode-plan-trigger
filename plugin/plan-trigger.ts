@@ -21,7 +21,7 @@ function acquireHost({ directory, logger, listSessions, sendPrompt }) {
   const existing = hosts.get(root);
   if (existing) {
     existing.refs += 1;
-    return { host: existing, created: false, root };
+    return { host: existing, root };
   }
   const trigger = createPlanTrigger({
     planDir: join(root, "plan"),
@@ -31,7 +31,7 @@ function acquireHost({ directory, logger, listSessions, sendPrompt }) {
   });
   const host = { trigger, refs: 1 };
   hosts.set(root, host);
-  return { host, created: true, root };
+  return { host, root };
 }
 
 function releaseHost(root) {
@@ -70,7 +70,7 @@ async function server(input) {
   const client = input.client;
   const logger = createLogger();
 
-  const { host, created, root } = acquireHost({
+  const { host, root } = acquireHost({
     directory,
     logger,
     listSessions: async () => {
@@ -97,8 +97,6 @@ async function server(input) {
     logger.error("failed to start plan-trigger", { error: String(error) });
   });
 
-  if (created) logger.info("plan-trigger loaded", { planDir: host.trigger.planDir });
-
   return {
     event: async ({ event }) => {
       host.trigger.noteEvent(event);
@@ -122,7 +120,7 @@ async function setup(ctx) {
   if (!directory) return undefined;
   const logger = createLogger();
 
-  const { host, created, root } = acquireHost({
+  const { host, root } = acquireHost({
     directory,
     logger,
     listSessions: async () => {
@@ -138,7 +136,6 @@ async function setup(ctx) {
   });
 
   await host.trigger.start();
-  if (created) logger.info("plan-trigger loaded", { planDir: host.trigger.planDir });
 
   const controller = new AbortController();
   const events =

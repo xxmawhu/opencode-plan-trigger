@@ -137,6 +137,22 @@ verify_permissions() {
   log INFO "$stage" "installed tree readable by other accounts (dirs 0755, files 0644)"
 }
 
+# The plugin logs the digest of the code it loaded at process start and the
+# digest currently on disk; a mismatch means "upgraded, not restarted".
+# Recording the installed digest here lets an operator compare the two values in
+# log/install.<date>.log and the plugin runtime log without guessing.
+# [degradation] node may be absent on a host that only consumes the installed
+# files: the digest is diagnostic, so it degrades to "unavailable" instead of
+# failing an otherwise complete install (install never runs node for the product).
+record_digest() {
+  local stage="digest" digest="unavailable"
+  if command -v node >/dev/null 2>&1; then
+    digest="$(node "$PROJECT_DIR/scripts/lib-digest.mjs" "$LIB_DIR" 2>/dev/null)"
+    [[ -n "$digest" ]] || digest="unavailable"
+  fi
+  log INFO "$stage" "installed lib digest=${digest} path=${LIB_DIR}"
+}
+
 # True when dst already holds exactly the source library tree (same file set and
 # bytes, readable by other accounts), so a reinstall can skip the swap and keep
 # inodes and mtimes stable. A permission mismatch forces a fresh swap.
@@ -258,6 +274,7 @@ main() {
 
   verify_permissions
   verify_contents
+  record_digest
   log INFO "done" "install complete"
   if [[ "$LOG_READY" -eq 1 ]]; then
     printf '✅ plan-trigger installed（日志 log/install.%s.log）\n' "$(date +%Y%m%d)"

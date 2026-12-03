@@ -77,10 +77,18 @@ async function main() {
     error: (msg, data) => logs.push({ level: "error", msg, data }),
   };
   const state = createStateStore({ planDir, stateDir });
+  // Count real fs.watch attach attempts without opening a watcher on a missing
+  // directory: every call fails the same way the real one does.
+  let watchCalls = 0;
+  const watchFn = () => {
+    watchCalls += 1;
+    throw Object.assign(new Error(`ENOENT: no such file or directory, watch '${planDir}'`), { code: "ENOENT" });
+  };
   const watcher = createPlanWatcher({
     planDir,
     state,
     logger,
+    watchFn,
     onReady: (path) => {
       injected.push(path);
       state.mark(path);
@@ -115,6 +123,20 @@ async function main() {
   check("停止后仍无空状态文件", existsSync(stateFilePath({ planDir, stateDir })) === false);
   check("停止前没有注入", injected.length === 0, `injected=${injected.length}`);
 
+  // Issue a8eff400 point 3: a stuck session directory used to keep fs.watch
+  // attempts alive after the give-up point. Once polling stops, repeated scans
+  // must not re-attach a watcher (that is the zombie loop).
+  const watchCallsAfterGiveUp = watchCalls;
+  await watcher.scanNow();
+  await pollTick();
+  await watcher.scanNow();
+  check(
+    "give-up 后重复扫描不重建 watcher",
+    watchCalls === watchCallsAfterGiveUp,
+    `watchCalls=${watchCalls} (give-up 时 ${watchCallsAfterGiveUp})`,
+  );
+  check("give-up 后 polling 状态为已停止", watcher.polling === false);
+
   // A directory created afterwards is still picked up by an explicit scan (the
   // host can recreate the trigger on the next session); it must not be treated
   // as a pre-existing baseline plan.
@@ -125,6 +147,11 @@ async function main() {
   for (const timer of timers.splice(0)) timer.fn();
   await settle();
   check("目录恢复后显式扫描可注入", injected.length === 1, `injected=${injected.length}`);
+  check(
+    "目录恢复后仍不重建 watcher（需重启会话）",
+    watchCalls === watchCallsAfterGiveUp,
+    `watchCalls=${watchCalls} (give-up 时 ${watchCallsAfterGiveUp})`,
+  );
   await watcher.stop();
 
   rmSync(ROOT, { recursive: true, force: true });

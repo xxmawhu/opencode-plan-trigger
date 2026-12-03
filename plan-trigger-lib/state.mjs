@@ -1,6 +1,12 @@
 // Durable per-plan-directory state: which plan paths already triggered an
 // injection. Dedupe is path-level: a plan path is injected once per run, and a
 // recorded path is skipped at startup even when its content changed.
+//
+// The JSON file is the same-host memory. Cross-process/cross-host dedupe lives
+// in the claim store (claims.mjs), because two processes can scan the same
+// planDir before either has written this file. `has()` therefore consults both,
+// and `mark()` also flips the claim to `done` so a later process still dedupes
+// even if this state file is removed.
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -13,6 +19,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { createClaimStore } from "./claims.mjs";
 
 const VERSION = 1;
 
@@ -26,10 +33,11 @@ export function fileSignature(file) {
   }
 }
 
-export function createStateStore({ planDir, stateDir } = {}) {
+export function createStateStore({ planDir, stateDir, claims: injectedClaims } = {}) {
   const root = stateDir || join(homedir(), ".local", "state", "opencode-plan-trigger");
   const digest = createHash("sha1").update(planDir).digest("hex").slice(0, 16);
   const file = join(root, `state-${digest}.json`);
+  const claims = injectedClaims || createClaimStore({ planDir, stateDir: root });
   let initialized = false;
   let processed = new Map();
 
@@ -92,13 +100,14 @@ export function createStateStore({ planDir, stateDir } = {}) {
   // Path-level check: the stored signature is diagnostic only. Content edits
   // must not make a plan eligible for a second injection in the same run.
   function has(path) {
-    return processed.has(path);
+    return processed.has(path) || claims.has(path);
   }
 
   function mark(path) {
     ensureLoaded();
     const value = fileSignature(path);
     processed.set(path, value === undefined ? "unknown" : value);
+    claims.complete(path);
     save();
   }
 
@@ -110,6 +119,7 @@ export function createStateStore({ planDir, stateDir } = {}) {
   }
 
   return {
+    claims,
     get initialized() {
       return initialized;
     },
