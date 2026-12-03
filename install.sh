@@ -147,7 +147,10 @@ verify_permissions() {
 record_digest() {
   local stage="digest" digest="unavailable"
   if command -v node >/dev/null 2>&1; then
-    digest="$(node "$PROJECT_DIR/scripts/lib-digest.mjs" "$LIB_DIR" 2>/dev/null)"
+    # `|| true` is mandatory: the installer is also copied standalone (without
+    # scripts/), and under `set -euo pipefail` a non-zero command substitution
+    # would abort the whole install instead of degrading (issue 0daf3f85 P1).
+    digest="$(node "$PROJECT_DIR/scripts/lib-digest.mjs" "$LIB_DIR" 2>/dev/null || true)"
     [[ -n "$digest" ]] || digest="unavailable"
   fi
   log INFO "$stage" "installed lib digest=${digest} path=${LIB_DIR}"

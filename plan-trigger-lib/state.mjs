@@ -17,9 +17,9 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { createClaimStore } from "./claims.mjs";
+import { defaultStateDir } from "./paths.mjs";
 
 const VERSION = 1;
 
@@ -34,7 +34,7 @@ export function fileSignature(file) {
 }
 
 export function createStateStore({ planDir, stateDir, claims: injectedClaims } = {}) {
-  const root = stateDir || join(homedir(), ".local", "state", "opencode-plan-trigger");
+  const root = stateDir || defaultStateDir();
   const digest = createHash("sha1").update(planDir).digest("hex").slice(0, 16);
   const file = join(root, `state-${digest}.json`);
   const claims = injectedClaims || createClaimStore({ planDir, stateDir: root });

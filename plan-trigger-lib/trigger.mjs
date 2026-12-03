@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { createClaimStore } from "./claims.mjs";
 import { createInjector } from "./injector.mjs";
 import { createLogger } from "./logger.mjs";
+import { defaultStateDir } from "./paths.mjs";
 import { createSessionTracker } from "./session-tracker.mjs";
 import { createStateStore } from "./state.mjs";
 import { createPlanWatcher } from "./watcher.mjs";
@@ -49,11 +50,15 @@ export function createPlanTrigger({
     throw new TypeError("createPlanTrigger requires sendPrompt()");
   }
 
-  const log = logger || createLogger({ stateDir });
+  // One state root for every store (paths.mjs): the log file, the per-plan
+  // state file and the cross-process claims live side by side, so the entry
+  // shape (which never passes stateDir) and the explicit callers agree.
+  const root = stateDir || defaultStateDir();
+  const log = logger || createLogger({ stateDir: root });
   // The claim store shares the state root so the cross-process record survives
   // alongside state-<digest>.json; the state store also consults it in has().
-  const claims = createClaimStore({ planDir, stateDir, logger: log, claimTtlMs, now });
-  const state = createStateStore({ planDir, stateDir, claims });
+  const claims = createClaimStore({ planDir, stateDir: root, logger: log, claimTtlMs, now });
+  const state = createStateStore({ planDir, stateDir: root, claims });
   const sessions = createSessionTracker({ listSessions, logger: log });
 
   const injector = createInjector({

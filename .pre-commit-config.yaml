@@ -8,6 +8,18 @@ repos:
         files: '\.(mjs|sh)$'
         stages: [pre-commit]
 
+      # The library and its entry are a single unit: a signature change in the
+      # shared code can break the host load path while every unit test (which
+      # passes stateDir explicitly) still passes. Issue 0daf3f85 shipped exactly
+      # that, so both behavioral gates run when the plugin surface changes.
+      - id: plan-trigger-contract-gate
+        name: plan-trigger contract gate
+        entry: scripts/pre-commit-check.sh --contract
+        language: script
+        files: '^(plan-trigger-lib/|plugin/|install\.sh|tests/entry-shape\.mjs|tests/verify-plugin-contract\.sh)'
+        stages: [pre-commit]
+        pass_filenames: false
+
       - id: plan-trigger-post-merge-install
         name: plan-trigger install after pull
         entry: scripts/post-merge-hook.sh

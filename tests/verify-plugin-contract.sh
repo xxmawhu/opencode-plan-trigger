@@ -6,6 +6,13 @@
 # Environment: V1_BIN (default opencode), V2_BIN (default .var/opencode-v2/opencode)
 set -euo pipefail
 
+# The host resolves its config dir from XDG_CONFIG_HOME first and only then from
+# HOME; an inherited XDG_CONFIG_HOME (e.g. an agent session sandbox) silently
+# points the run at a foreign config tree, so the "isolated HOME" below would
+# test someone else's installed library instead of this checkout (issue
+# 0daf3f85). Clear both XDG variables before anything else is computed.
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME || true
+
 PROJECT_DIR="$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 ROUNDS="${1:-3}"
 V1_BIN="${V1_BIN:-opencode}"
@@ -30,6 +37,17 @@ loaded_count() {
   if [[ -f "$LOG" ]]; then rg -c 'plan-trigger loaded' "$LOG" || true; else printf '0'; fi
 }
 
+# Guard against a foreign config tree being loaded instead of this install:
+# any "loading plugin ... plan-trigger.ts" entrypoint outside $CFG means the
+# isolation did not hold and the run must not be counted as a pass.
+check_foreign_entry() {
+  local logfile="$1" foreign
+  foreign="$(rg 'msg="loading plugin"|message="loading plugin"' "$logfile" 2>/dev/null \
+    | rg 'plan-trigger\.ts' \
+    | rg -v --fixed-strings "$CFG/" || true)"
+  [[ -z "$foreign" ]] || fail "加载了配置目录之外的入口（隔离失效）：$(printf '%s' "$foreign" | head -1)"
+}
+
 check_scan_dirs() {
   local dirs
   dirs="$(fdfind --hidden --no-ignore --type d --max-depth 2 . "$CFG/plugin" "$CFG/plugins" 2>/dev/null || true)"
@@ -42,6 +60,7 @@ run_case() {
   local before after load_fail activations
   before="$(loaded_count)"
   timeout 120 "$@" >"$logfile" 2>&1 || true
+  check_foreign_entry "$logfile"
   load_fail="$(rg -c 'failed to load plugin' "$logfile" || true)"
   after="$(loaded_count)"
   activations=$((after - before))

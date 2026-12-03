@@ -1,12 +1,12 @@
 // Structured, best-effort logging. Never throws into the plugin call path.
 import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { defaultStateDir } from "./paths.mjs";
 
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 
 export function createLogger({ stateDir, sink } = {}) {
-  const root = stateDir || join(homedir(), ".local", "state", "opencode-plan-trigger");
+  const root = stateDir || defaultStateDir();
   const file = join(root, "plan-trigger.log");
 
   function rotate() {
