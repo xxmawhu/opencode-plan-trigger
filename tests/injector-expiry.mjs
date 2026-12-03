@@ -77,7 +77,7 @@ async function main() {
   });
 
   // Case 1: no idle session, 31 minutes pass.
-  const accepted = injector.enqueue(PLAN, "prompt", "sig-1");
+  const accepted = injector.enqueue(PLAN, "prompt");
   await settle();
   await injector.flush();
   await advance(MAX_AGE_MS + 60_000);
@@ -86,7 +86,7 @@ async function main() {
   check("队列接受首个 plan", accepted === true);
   check("31 分钟后不丢弃未送达 plan", drops().length === 0, JSON.stringify(drops()));
   check("输出 keep-queued 告警", keeps().length >= 1);
-  check("同一路径仍被去重（重新入队被拒）", injector.enqueue(PLAN, "prompt", "sig-1") === false);
+  check("同一路径仍被去重（重新入队被拒）", injector.enqueue(PLAN, "prompt") === false);
 
   // Case 2: the plan file disappears -> only then drop.
   rmSync(PLAN, { force: true });
@@ -97,7 +97,7 @@ async function main() {
   // Case 3: a new plan is delivered once when a session becomes idle.
   writeFileSync(PLAN, "# plan 2\n");
   session = "ses-test";
-  check("文件重建后重新入队", injector.enqueue(PLAN, "prompt", "sig-2") === true);
+  check("文件重建后重新入队", injector.enqueue(PLAN, "prompt") === true);
   await settle();
   check("空闲会话下注入一次", injected.length === 1 && injected[0].sessionID === "ses-test");
   check("注入成功后写 state 一次", succeeded.length === 1 && succeeded[0] === PLAN);

@@ -1,31 +1,23 @@
 // Watches <project>/plan with fs.watch plus a periodic polling fallback.
 // A file is ready when it is a regular non-empty file and its signature has not
 // changed for the quiet window.
-import { readdirSync, readFileSync, statSync, watch } from "node:fs";
+//
+// Dedupe is path-level per run: once a path is handed to the injector it is
+// never dispatched again in this process, no matter how often the file is
+// edited. The durable state only supplies the startup baseline.
+import { readdirSync, statSync, watch } from "node:fs";
 import { join } from "node:path";
 
 const IGNORED_NAMES = new Set([".gitkeep", ".DS_Store"]);
 const IGNORED_SUFFIXES = [".tmp", ".temp", ".part", ".crdownload", ".swp", ".swo", "~"];
-const UNCHECKED_ITEM = /^[ \t]*[-*+][ \t]+\[ \]/gm;
 
-export function isPlanCandidate(name) {
+function isPlanCandidate(name) {
   if (typeof name !== "string" || name.length === 0) return false;
   if (name.startsWith(".")) return false;
   if (IGNORED_NAMES.has(name)) return false;
   if (name.includes("/") || name.includes("\\")) return false;
   if (IGNORED_SUFFIXES.some((suffix) => name.endsWith(suffix))) return false;
   return true;
-}
-
-// Number of unchecked markdown task items ("- [ ]", "* [ ]", "+ [ ]").
-// Unreadable files count as nothing so a transient read error cannot spam alerts.
-export function countUncheckedItems(file) {
-  try {
-    const matches = readFileSync(file, "utf8").match(UNCHECKED_ITEM);
-    return matches ? matches.length : 0;
-  } catch {
-    return 0;
-  }
 }
 
 function signatureOf(file) {
@@ -55,10 +47,7 @@ export function createPlanWatcher({
   quietMs = 800,
   pollMs = 30_000,
   baselineGraceMs = 10 * 60_000,
-  reInjectionCooldownMs = 60_000,
-  staleAfterMs = 6 * 3_600_000,
-  staleReinjectIntervalMs = 12 * 3_600_000,
-  staleReinject = true,
+  missingDirGiveUpMs = 30 * 60_000,
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
   setIntervalFn = setInterval,
@@ -66,19 +55,23 @@ export function createPlanWatcher({
 } = {}) {
   let watcher;
   let pollTimer;
+  let startedAt = Date.now();
+  let baselineDone = false;
+  let missingSince;
   let missingLoggedAt = 0;
+  let pollStopped = false;
   const candidates = new Map();
-  // Last accepted dispatch time per path; used only for the re-injection debounce window.
-  const lastDispatched = new Map();
-  // In-memory throttle for the stale warning; the durable interval lives in state.
-  const staleAnnouncedAt = new Map();
+  // Paths already handed to the injector in this process.
+  const dispatched = new Set();
 
+  // Returns undefined when the directory itself is unreadable, which lets the
+  // caller skip pruning (a transient mount loss must not erase state).
   function listFiles() {
     let entries;
     try {
       entries = readdirSync(planDir, { withFileTypes: true });
     } catch {
-      return [];
+      return undefined;
     }
     const files = [];
     for (const entry of entries) {
@@ -97,39 +90,47 @@ export function createPlanWatcher({
     candidates.delete(path);
   }
 
-  function dispatch(path, info) {
+  // A missing file only drops an unrecorded candidate. Paths already dispatched
+  // or recorded stay deduped: an editor that saves via unlink+rename must not
+  // turn one plan into a second injection.
+  function forgetUnrecorded(path) {
+    cancel(path);
+    if (dispatched.has(path) || state.has(path)) return;
+    state.forget(path);
+  }
+
+  function dispatch(path) {
     candidates.delete(path);
-    if (state.has(path, info.signature)) return;
-    const lastAt = lastDispatched.get(path);
-    if (lastAt !== undefined && Date.now() - lastAt < reInjectionCooldownMs) return;
+    if (dispatched.has(path) || state.has(path)) return;
     try {
-      const result = onReady(path, info.signature);
+      const result = onReady(path);
       if (result && typeof result.catch === "function") {
         result.catch((error) => logger?.error("plan ready handler failed", { path, error: String(error) }));
       }
-      if (result !== false) lastDispatched.set(path, Date.now());
+      if (result !== false) dispatched.add(path);
     } catch (error) {
       logger?.error("plan ready handler threw", { path, error: String(error) });
     }
   }
 
   function schedule(path, info) {
-    if (state.has(path, info.signature)) return;
-    // Drop a stale candidate before the cooldown check; otherwise a deferred
+    if (dispatched.has(path) || state.has(path)) return;
+    // Drop a stale candidate before the quiet window; otherwise a deferred
     // change can be blocked forever by an already-fired timer entry.
     cancel(path);
-    const lastAt = lastDispatched.get(path);
-    if (lastAt !== undefined && Date.now() - lastAt < reInjectionCooldownMs) return;
     const candidate = { signature: info.signature, size: info.size, timer: undefined };
     candidates.set(path, candidate);
     candidate.timer = unref(
       setTimeoutFn(() => {
         const current = candidates.get(path);
         if (current !== candidate) return;
+        if (dispatched.has(path) || state.has(path)) {
+          cancel(path);
+          return;
+        }
         const latest = signatureOf(path);
         if (!latest) {
-          cancel(path);
-          state.forget(path);
+          forgetUnrecorded(path);
           return;
         }
         if (latest.signature !== candidate.signature) {
@@ -141,7 +142,7 @@ export function createPlanWatcher({
           cancel(path);
           return;
         }
-        dispatch(path, latest);
+        dispatch(path);
       }, quietMs),
     );
   }
@@ -151,71 +152,56 @@ export function createPlanWatcher({
     const path = join(planDir, name);
     const info = signatureOf(path);
     if (!info) {
-      cancel(path);
-      state.forget(path);
+      forgetUnrecorded(path);
       return;
     }
-    if (state.has(path, info.signature)) return;
+    if (dispatched.has(path) || state.has(path)) return;
     schedule(path, info);
   }
 
-  // A processed plan whose content stops changing but still has unchecked items
-  // would stay invisible forever: no signature change, and the startup baseline
-  // absorbs it after a restart. Re-inject on a bounded interval, and at least
-  // log a warning so the remaining work stays observable.
-  function considerStale(file) {
-    if (!staleReinject) return;
-    const now = Date.now();
-    if (now - file.mtimeMs < staleAfterMs) return;
-    const lastStale = state.lastStaleAt(file.path);
-    if (lastStale !== undefined && now - lastStale < staleReinjectIntervalMs) return;
-    const unchecked = countUncheckedItems(file.path);
-    if (unchecked === 0) return;
-    const announcedAt = staleAnnouncedAt.get(file.path);
-    if (announcedAt === undefined || now - announcedAt >= staleReinjectIntervalMs) {
-      staleAnnouncedAt.set(file.path, now);
-      // [log-review] 预期内：plan 长期未变但仍含未完成项（正常等待外部依赖）；降级原因：不是故障，
-      // 重注入即可恢复可见性，故用 warning 而非 error；触发条件：mtime 超 staleAfterMs 且有未勾选项；
-      // 影响范围：同一 plan 每个 staleReinjectIntervalMs 最多一条告警与一次重注入。
-      logger?.warn("stale plan with unchecked items", {
+  // The durable state is a startup baseline only: plan paths recorded before
+  // this run were already delivered or deliberately skipped, and their content
+  // may change without earning a second injection.
+  function baselineIfNeeded(files) {
+    if (baselineDone) return;
+    baselineDone = true;
+    if (state.initialized) return;
+    const cutoff = startedAt - baselineGraceMs;
+    const baselinePaths = [];
+    for (const file of files) {
+      if (file.mtimeMs > cutoff) continue;
+      baselinePaths.push(file.path);
+      logger?.info("baseline skip existing plan", {
         path: file.path,
         mtime: new Date(file.mtimeMs).toISOString(),
-        unchecked,
       });
     }
-    const lastAt = lastDispatched.get(file.path);
-    if (lastAt !== undefined && now - lastAt < reInjectionCooldownMs) return;
-    try {
-      const result = onReady(file.path, file.signature, { stale: true, unchecked, mtimeMs: file.mtimeMs });
-      if (result && typeof result.catch === "function") {
-        result.catch((error) => logger?.error("plan ready handler failed", { path: file.path, error: String(error) }));
-      }
-      if (result !== false) lastDispatched.set(file.path, now);
-    } catch (error) {
-      logger?.error("plan ready handler threw", { path: file.path, error: String(error) });
-    }
+    state.baseline(baselinePaths);
   }
 
   function scanNow() {
     ensureWatch();
     const files = listFiles();
-    const existing = new Set(files.map((file) => file.path));
-    state.prune(existing);
-    for (const path of [...lastDispatched.keys()]) {
-      if (!existing.has(path)) lastDispatched.delete(path);
-    }
-    for (const path of [...staleAnnouncedAt.keys()]) {
-      if (!existing.has(path)) staleAnnouncedAt.delete(path);
-    }
+    if (!files) return;
+    baselineIfNeeded(files);
     for (const file of files) {
       if (file.size === 0) continue;
-      if (state.has(file.path, file.signature)) {
-        considerStale(file);
-        continue;
-      }
+      if (dispatched.has(file.path) || state.has(file.path)) continue;
       if (candidates.has(file.path)) continue;
       schedule(file.path, file);
     }
+  }
+
+  function stopPolling() {
+    if (pollStopped) return;
+    pollStopped = true;
+    if (pollTimer) {
+      clearIntervalFn(pollTimer);
+      pollTimer = undefined;
+    }
+    // [log-review] 预期内：项目长期没有 plan 目录；降级原因：不是故障，继续轮询只会制造噪音；
+    // 触发条件：目录缺失持续超过 missingDirGiveUpMs；影响范围：该目录恢复后需重启会话才会重新监控。
+    logger?.info("plan directory absent; stopped polling", { planDir, missingDirGiveUpMs });
   }
 
   function ensureWatch() {
@@ -238,12 +224,18 @@ export function createPlanWatcher({
         }
         watcher = undefined;
       });
+      missingSince = undefined;
     } catch (error) {
       watcher = undefined;
       const now = Date.now();
+      if (missingSince === undefined) missingSince = now;
+      if (now - missingSince >= missingDirGiveUpMs) {
+        stopPolling();
+        return;
+      }
       if (now - missingLoggedAt > 300_000) {
         missingLoggedAt = now;
-        // [log-review] 预期内：项目尚未创建 plan 目录属正常状态，属设计内降级，用 info；每 5 分钟重试且轮询兜底；影响范围：创建后最长延迟一个轮询周期
+        // [log-review] 预期内：项目尚未创建 plan 目录属正常状态，属设计内降级，用 info；最多重试 missingDirGiveUpMs；影响范围：创建后最长延迟一个轮询周期
         logger?.info("plan directory is not watchable yet; polling fallback continues", {
           planDir,
           error: String(error),
@@ -258,22 +250,10 @@ export function createPlanWatcher({
     },
 
     async start() {
-      const loaded = state.load();
-      if (!loaded || !state.initialized) {
-        const cutoff = Date.now() - baselineGraceMs;
-        const baselinePaths = [];
-        for (const file of listFiles()) {
-          if (file.mtimeMs > cutoff) continue;
-          baselinePaths.push(file.path);
-          logger?.info("baseline skip existing plan", {
-            path: file.path,
-            mtime: new Date(file.mtimeMs).toISOString(),
-          });
-        }
-        state.baseline(baselinePaths);
-      }
+      startedAt = Date.now();
+      state.load();
       scanNow();
-      pollTimer = unref(setIntervalFn(scanNow, pollMs));
+      if (!pollStopped) pollTimer = unref(setIntervalFn(scanNow, pollMs));
     },
 
     scanNow,

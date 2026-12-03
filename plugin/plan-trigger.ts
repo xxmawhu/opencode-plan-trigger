@@ -6,36 +6,40 @@
 // The shared library lives outside both scan directories (plugin/, plugins/) at
 // ~/.config/opencode/plan-trigger-lib/, so neither host can mistake it for a plugin.
 import { join } from "node:path";
-import { createLogger, createPlanTrigger } from "../plan-trigger-lib/index.mjs";
+import { createLogger, createPlanTrigger, resolveProjectRoot } from "../plan-trigger-lib/index.mjs";
 
-// One trigger per project directory. A newer v1 host may run both the v1 and v2
+// One trigger per project root. A newer v1 host may run both the v1 and v2
 // passes in one process, so server() and setup() can both fire; the refcount
 // keeps a single watcher/injector instead of injecting the same plan twice.
+// The key is the resolved root (not the raw session directory) so moving a
+// session into <root>/include reuses the <root>/plan watcher instead of
+// spawning a second watcher for <root>/include/plan.
 const hosts = new Map();
 
 function acquireHost({ directory, logger, listSessions, sendPrompt }) {
-  const existing = hosts.get(directory);
+  const root = resolveProjectRoot(directory) ?? directory;
+  const existing = hosts.get(root);
   if (existing) {
     existing.refs += 1;
-    return { host: existing, created: false };
+    return { host: existing, created: false, root };
   }
   const trigger = createPlanTrigger({
-    planDir: join(directory, "plan"),
+    planDir: join(root, "plan"),
     logger,
     listSessions,
     sendPrompt,
   });
   const host = { trigger, refs: 1 };
-  hosts.set(directory, host);
-  return { host, created: true };
+  hosts.set(root, host);
+  return { host, created: true, root };
 }
 
-function releaseHost(directory) {
-  const host = hosts.get(directory);
+function releaseHost(root) {
+  const host = hosts.get(root);
   if (!host) return undefined;
   host.refs -= 1;
   if (host.refs > 0) return undefined;
-  hosts.delete(directory);
+  hosts.delete(root);
   return host.trigger.stop();
 }
 
@@ -66,7 +70,7 @@ async function server(input) {
   const client = input.client;
   const logger = createLogger();
 
-  const { host, created } = acquireHost({
+  const { host, created, root } = acquireHost({
     directory,
     logger,
     listSessions: async () => {
@@ -100,7 +104,7 @@ async function server(input) {
       host.trigger.noteEvent(event);
     },
     dispose: async () => {
-      await releaseHost(directory);
+      await releaseHost(root);
     },
   };
 }
@@ -118,7 +122,7 @@ async function setup(ctx) {
   if (!directory) return undefined;
   const logger = createLogger();
 
-  const { host, created } = acquireHost({
+  const { host, created, root } = acquireHost({
     directory,
     logger,
     listSessions: async () => {
@@ -156,7 +160,7 @@ async function setup(ctx) {
 
   return async () => {
     controller.abort();
-    await releaseHost(directory);
+    await releaseHost(root);
   };
 }
 

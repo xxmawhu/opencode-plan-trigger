@@ -1,4 +1,5 @@
-// Serial prompt injection queue with bounded retries. A path+signature pair is injected once.
+// Serial prompt injection queue with bounded retries. A path is injected once
+// per run; the watcher and durable state enforce the path-level dedupe.
 import { existsSync } from "node:fs";
 
 const DEFAULT_MAX_AGE_MS = 30 * 60 * 1000;
@@ -126,11 +127,10 @@ export function createInjector({
     }
   }
 
-  function enqueue(path, text, signature, meta) {
+  function enqueue(path, text) {
     if (stopped || known.has(path)) return false;
     known.add(path);
-    const stale = meta?.stale === true;
-    queue.push({ path, text, signature, stale, attempts: 0, createdAt: now() });
+    queue.push({ path, text, attempts: 0, createdAt: now() });
     logger?.info("queued plan injection", { path, queue: queue.length });
     void flush();
     return true;
