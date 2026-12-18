@@ -8,6 +8,13 @@ repos:
         files: '\.(mjs|sh)$'
         stages: [pre-commit]
 
+      - id: plan-trigger-readme-install
+        name: plan-trigger readme install
+        entry: tests/readme-install-clone.sh
+        language: script
+        files: '^README\.md$'
+        stages: [pre-commit]
+
       # The library and its entry are a single unit: a signature change in the
       # shared code can break the host load path while every unit test (which
       # passes stateDir explicitly) still passes. Issue 0daf3f85 shipped exactly

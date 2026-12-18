@@ -15,9 +15,15 @@ OpenCode 插件。监控项目根目录下的 `plan/`，新写入完成的 plan 
 
 ## 安装
 
+从 GitHub 拉取仓库后执行安装脚本：
+
 ```bash
+git clone https://github.com/xxmawhu/opencode-plan-trigger.git
+cd opencode-plan-trigger
 ./install.sh
 ```
+
+克隆使用 HTTPS，匿名只读，不需要 GitHub 账号、SSH 密钥或仓库访问权限。
 
 安装布局遵循 OpenCode 插件安装契约 v1：
 
