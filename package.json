@@ -1,6 +1,6 @@
 {
   "name": "opencode-plan-trigger",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "OpenCode plugin (v1 + v2): inject a plan written under ./plan/ into the current session.",
   "type": "module",
   "license": "MIT",
