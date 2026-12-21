@@ -133,4 +133,4 @@ tail -n 20 ~/.local/state/opencode-plan-trigger/plan-trigger.log
 
 **启动日志出现 `failed to load plugin`**
 
-确认 `opencode.json` 已按对应宿主版本登记 `opencode-plan-trigger`，且 `plugin` / `plugins` 两个键没有混写；随后执行 `/reload`（v1 重启 OpenCode）。若仍失败，升级 OpenCode 后重试。
+确认 `opencode.json` 已按对应宿主版本登记 `opencode-plan-trigger`，且 `plugin` / `plugins` 两个键没有混写；随后重启 OpenCode。若仍失败，升级 OpenCode 后重试。
