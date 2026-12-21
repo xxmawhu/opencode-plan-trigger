@@ -17,7 +17,7 @@ record() { printf '[%s] [%s] [stage:%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1
 check_file() {
   local file="$1"
   case "$file" in
-    *.mjs)
+    *.mjs|*.js)
       command -v node >/dev/null 2>&1 || return 0
       if node --check "$file" >>"$LOG_FILE" 2>&1; then
         record INFO "$file"
@@ -45,6 +45,12 @@ run_contract() {
     record INFO "entry-shape"
   else
     record ERROR "entry-shape"
+    status=1
+  fi
+  if node "$PROJECT_DIR/tests/package-manifest.mjs" >>"$LOG_FILE" 2>&1; then
+    record INFO "package-manifest"
+  else
+    record ERROR "package-manifest"
     status=1
   fi
   if bash "$PROJECT_DIR/tests/verify-plugin-contract.sh" 1 >>"$LOG_FILE" 2>&1; then

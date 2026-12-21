@@ -1,10 +1,10 @@
 // Runtime build fingerprint.
 //
 // A running OpenCode process keeps the plugin modules it loaded at start. After
-// install.sh replaces the library on disk, the process keeps injecting with the
-// old code and the log says nothing about it (issue a8eff400 point 3). Logging
-// `loaded` vs `disk` digests at startup makes "upgraded but not restarted"
-// observable with a single `rg` over the log.
+// a package update replaces the library on disk, the process keeps injecting
+// with the old code and the log says nothing about it (issue a8eff400 point 3).
+// Logging `loaded` vs `disk` digests at startup makes "upgraded but not
+// reloaded" observable with a single `rg` over the log.
 //
 // The digest covers the library directory content itself (sorted file names +
 // content), so it is independent of git or any external version file.

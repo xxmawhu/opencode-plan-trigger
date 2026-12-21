@@ -1,10 +1,11 @@
-// OpenCode plugin entry, installed as ~/.config/opencode/plugin/plan-trigger.ts.
+// OpenCode plugin entry, published as the root export of the npm package
+// `opencode-plan-trigger` (`package.json` exports ".": "./plugin/plan-trigger.js").
 //
 // Dual-generation export, one plain object literal:
 //   - opencode 1.x reads the default object and calls `server(input)`.
 //   - opencode 2.x validates `id` + `setup(ctx)` on the same object.
-// The shared library lives outside both scan directories (plugin/, plugins/) at
-// ~/.config/opencode/plan-trigger-lib/, so neither host can mistake it for a plugin.
+// The shared library stays in plan-trigger-lib/ inside the same package and is
+// resolved relative to this module, so the host loads one package entry.
 import { join } from "node:path";
 import { createLogger, createPlanTrigger, resolveProjectRoot } from "../plan-trigger-lib/index.mjs";
 

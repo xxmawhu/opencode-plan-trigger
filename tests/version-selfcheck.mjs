@@ -1,7 +1,7 @@
 // Regression test: a running process must log which code it loaded, and must
 // warn when the installed library on disk differs from what is in memory.
 //
-// Issue a8eff400 point 3: install.sh upgraded the plugin at 03:10 while the
+// Issue a8eff400 point 3: an installed copy was upgraded at 03:10 while the
 // process started at 02:35 kept injecting with the old code until 03:44, and
 // nothing in the log said so. `plan-trigger loaded` now carries `digest` +
 // `diskDigest`, and a mismatch adds a warn line.
@@ -81,7 +81,7 @@ async function main() {
     copyLib(libDir);
     const modUrl = `file://${join(libDir, "trigger.mjs")}?upgrade`;
     const { createPlanTrigger } = await import(modUrl);
-    // Simulate install.sh replacing the library after the process started.
+    // Simulate a package update replacing the library after the process started.
     writeFileSync(join(libDir, "claims.mjs"), "\n// upgraded\n", { flag: "a" });
     mkdirSync(join(ROOT, "up-plan"), { recursive: true });
     const logs = [];

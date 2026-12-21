@@ -10,37 +10,50 @@ OpenCode 插件。监控项目根目录下的 `plan/`，新写入完成的 plan 
 
 ## 环境要求
 
-- OpenCode 1.x 或 2.x（同一份安装同时服务两代宿主）
-- 无需安装任何 npm 依赖
+- OpenCode 1.x 或 2.x（同一份包同时服务两代宿主）
+- 插件无第三方运行时依赖
 
 ## 安装
 
-从 GitHub 拉取仓库后执行安装脚本：
+插件已发布到 npm：`opencode-plan-trigger`。
+
+### OpenCode v2
 
 ```bash
-git clone https://github.com/xxmawhu/opencode-plan-trigger.git
-cd opencode-plan-trigger
-./install.sh
+opencode plugin add opencode-plan-trigger
 ```
 
-克隆使用 HTTPS，匿名只读，不需要 GitHub 账号、SSH 密钥或仓库访问权限。
+该命令把插件加入全局配置 `opencode.json`（默认 `~/.config/opencode/opencode.json`）的 `plugins` 数组。也可以手动编辑：
 
-安装布局遵循 OpenCode 插件安装契约 v1：
+```json
+{
+  "plugins": ["opencode-plan-trigger"]
+}
+```
 
-- 入口（两代共用同一文件）：`~/.config/opencode/plugin/plan-trigger.ts`
-- 共享库（在插件扫描目录之外）：`~/.config/opencode/plan-trigger-lib/`
+安装或修改配置后重启 OpenCode。需要固定版本时写 `opencode-plan-trigger@<版本>`，例如 `opencode-plan-trigger@0.1.0`。
 
-安装同时满足三条约束：
+### OpenCode v1
 
-- 库在扫描区外：宿主不会把 `plan-trigger-lib/` 当插件加载。
-- 单次生效：一个入口文件，每进程只激活一次。
-- 零告警验收：两个宿主启动日志均无 `failed to load plugin`。
+在 `opencode.json` 的 `plugin` 数组加入包名，然后重启 OpenCode：
 
-重新执行 `./install.sh` 即可升级，重复安装结果一致。仓库已配置 `post-merge` hook，`git pull` 后会自动重新安装。
+```json
+{
+  "plugin": ["opencode-plan-trigger"]
+}
+```
 
-安装日志写入仓库 `log/install.<日期>.log`。若该目录不可写（只读副本、他人属主等），日志降级到 stderr，安装照常完成。
+同一份配置不要同时写 `plugin` 与 `plugins` 两个键。
 
-验证：重启 OpenCode，在任意项目写入一个非空 `plan/*.md`，随后查看运行日志出现 `injected plan prompt`。
+### 从旧版手动安装迁移
+
+若曾用旧版复制脚本安装过，先删除旧文件，避免与 npm 包重复加载：
+
+```bash
+rm -rf ~/.config/opencode/plugin/plan-trigger.ts \
+       ~/.config/opencode/plan-trigger-lib \
+       ~/.config/opencode/plugins/plan-trigger
+```
 
 ## 使用
 
@@ -64,37 +77,35 @@ your-project/
 - 当前没有可用会话时，注入任务会排队等待，最长保留 30 分钟。
 - `~/.local/state/opencode-plan-trigger/` 写入去重记录。
 
+## 更新与卸载
+
+OpenCode v2：
+
+```bash
+opencode plugin check
+opencode plugin update opencode-plan-trigger
+opencode plugin remove opencode-plan-trigger
+```
+
+OpenCode v1 手动修改 `opencode.json` 的 `plugin` 数组后重启。
+
+## 验证
+
+插件运行日志在 `~/.local/state/opencode-plan-trigger/plan-trigger.log`。启动后确认日志出现 `plan-trigger loaded`，且 `digest` 与 `diskDigest` 一致：
+
+```bash
+tail -n 20 ~/.local/state/opencode-plan-trigger/plan-trigger.log
+```
+
+在任意项目写入一个非空 `plan/*.md`，日志出现 `injected plan prompt` 表示注入成功。
+
+`digest` 是进程启动时加载的库摘要，`diskDigest` 是磁盘上的库摘要。两者不一致或出现 `plan-trigger running copy differs from disk` 时，重启会话或重启 OpenCode 即可加载新版本。
+
 ## 日志
 
 - 运行日志：`~/.local/state/opencode-plan-trigger/plan-trigger.log`
-- 安装日志：`log/install.YYYYMMDD.log`
 
 多个 OpenCode 进程（不同宿主、不同节点）共用同一 `~/.local/state/opencode-plan-trigger/` 时，同一 plan 路径只注入一次：派发前写入状态目录的 claim 记录在进程间互斥，成功送达后转为永久记录。
-
-启动日志每条都带两个摘要：
-
-```json
-{"message":"plan-trigger loaded","extra":{"digest":"<已加载>","diskDigest":"<磁盘当前>"}}
-```
-
-两者一致表示进程运行的就是磁盘上的版本；不一致说明安装件已升级但进程未重启：
-
-```bash
-rg 'plan-trigger' ~/.local/state/opencode-plan-trigger/plan-trigger.log | tail -3
-rg 'installed lib digest' log/install.*.log | tail -1
-```
-
-出现 `plan-trigger running copy differs from disk` 时重启会话即可应用新版本。
-
-## 卸载
-
-```bash
-rm -rf ~/.config/opencode/plugin/plan-trigger.ts \
-       ~/.config/opencode/plan-trigger-lib
-```
-
-旧版本遗留的 `~/.config/opencode/plugin/plan-trigger-lib` 与
-`~/.config/opencode/plugins/plan-trigger` 会被 `install.sh` 自动删除。
 
 ## 常见问题
 
@@ -108,7 +119,7 @@ rm -rf ~/.config/opencode/plugin/plan-trigger.ts \
 
 **升级后如何生效**
 
-插件更新后重启 OpenCode/会话即可生效。旧状态文件与 claim 记录可保留，新版本按路径去重，无需手工清理；若希望某个已记录路径重新注入，删除对应的 `~/.local/state/opencode-plan-trigger/state-*.json` 与 `claims/` 下对应记录后重启。
+插件更新后重启 OpenCode 或重启会话即可生效。旧状态文件与 claim 记录可保留，新版本按路径去重，无需手工清理；若希望某个已记录路径重新注入，删除对应的 `~/.local/state/opencode-plan-trigger/state-*.json` 与 `claims/` 下对应记录后重启。
 
 判断进程是否仍运行旧版本：运行日志里 `plan-trigger loaded` 的 `digest` 与 `diskDigest` 不一致、或出现 `plan-trigger running copy differs from disk` 即为未重启。
 
@@ -122,5 +133,4 @@ rm -rf ~/.config/opencode/plugin/plan-trigger.ts \
 
 **启动日志出现 `failed to load plugin`**
 
-重新执行 `./install.sh`。若仍出现，检查 `~/.config/opencode/plugin/` 与
-`~/.config/opencode/plugins/` 下是否残留旧版库目录。
+确认 `opencode.json` 已按对应宿主版本登记 `opencode-plan-trigger`，且 `plugin` / `plugins` 两个键没有混写；随后执行 `/reload`（v1 重启 OpenCode）。若仍失败，升级 OpenCode 后重试。

@@ -1,6 +1,6 @@
 // Regression test: the plugin entry must be able to construct the trigger.
 //
-// Issue 0daf3f85 P0: plugin/plan-trigger.ts calls
+// Issue 0daf3f85 P0: plugin/plan-trigger.js calls
 //   createPlanTrigger({ planDir, logger, listSessions, sendPrompt })
 // and never passes stateDir. 153e0f6 made stateDir a hard requirement inside the
 // claim store, so the real entry threw `createClaimStore requires stateDir` at
@@ -72,7 +72,7 @@ async function main() {
   // cannot continue with a partially constructed value.
   let trigger;
   try {
-    // Exact entry shape from plugin/plan-trigger.ts:26-31 (no stateDir).
+    // Exact entry shape from plugin/plan-trigger.js (no stateDir).
     trigger = createPlanTrigger({
       planDir,
       logger,

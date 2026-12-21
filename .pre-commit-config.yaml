@@ -5,14 +5,7 @@ repos:
         name: plan-trigger syntax
         entry: scripts/pre-commit-check.sh
         language: script
-        files: '\.(mjs|sh)$'
-        stages: [pre-commit]
-
-      - id: plan-trigger-readme-install
-        name: plan-trigger readme install
-        entry: tests/readme-install-clone.sh
-        language: script
-        files: '^README\.md$'
+        files: '\.(mjs|js|sh)$'
         stages: [pre-commit]
 
       # The library and its entry are a single unit: a signature change in the
@@ -23,14 +16,6 @@ repos:
         name: plan-trigger contract gate
         entry: scripts/pre-commit-check.sh --contract
         language: script
-        files: '^(plan-trigger-lib/|plugin/|install\.sh|tests/entry-shape\.mjs|tests/verify-plugin-contract\.sh)'
+        files: '^(plan-trigger-lib/|plugin/|package\.json|tests/entry-shape\.mjs|tests/package-manifest\.mjs|tests/verify-plugin-contract\.sh)'
         stages: [pre-commit]
         pass_filenames: false
-
-      - id: plan-trigger-post-merge-install
-        name: plan-trigger install after pull
-        entry: scripts/post-merge-hook.sh
-        language: script
-        always_run: true
-        pass_filenames: false
-        stages: [post-merge]

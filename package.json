@@ -1,0 +1,40 @@
+{
+  "name": "opencode-plan-trigger",
+  "version": "0.1.0",
+  "description": "OpenCode plugin (v1 + v2): inject a plan written under ./plan/ into the current session.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-v1",
+    "opencode-v2",
+    "plan",
+    "plan-trigger"
+  ],
+  "engines": {
+    "node": ">=18.18"
+  },
+  "exports": {
+    ".": "./plugin/plan-trigger.js"
+  },
+  "main": "./plugin/plan-trigger.js",
+  "files": [
+    "plugin/plan-trigger.js",
+    "plan-trigger-lib",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "check": "node scripts/check.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xxmawhu/opencode-plan-trigger.git"
+  },
+  "homepage": "https://github.com/xxmawhu/opencode-plan-trigger#readme",
+  "bugs": {
+    "url": "https://github.com/xxmawhu/opencode-plan-trigger/issues"
+  }
+}
